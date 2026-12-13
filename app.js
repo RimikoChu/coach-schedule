@@ -117,7 +117,7 @@ function openSessionForm(o){
   if(!act.length){sheet(shHead('先添加学员')+`<p style="color:var(--sub);margin:0 4px 6px">排课前需要先有学员。</p><button class="btn pri" onclick="openStudentForm()">添加学员</button><button class="btn" onclick="loadDemo()">载入示例数据看看</button>`);return}
   const s=o.id?db.sessions.find(x=>x.id===o.id):null;
   const date=s?.date||o.date||today(),start=s?.start||o.start||'19:00',sid=s?.sid||o.sid||'';
-  form={id:s?.id,repeat:0,place:s?.place||PLACES[0],date,fixed:!!o.fixed};
+  form={id:s?.id,place:s?.place||PLACES[0],date,fixed:!!o.fixed};
   const times=[];for(let m=H0*60;m<=(H1-1)*60;m+=30)times.push(fromMin(m));
   if(!times.includes(start))times.push(start),times.sort();
   const places=PLACES.includes(form.place)?PLACES:[...PLACES,form.place];
@@ -126,7 +126,6 @@ function openSessionForm(o){
     <div class="two"><div><label>日期</label>${form.fixed?`<div class="in ro">${md(date)} 周${WD[wdi(date)]}</div>`:`<input class="in" type="date" id="f-date" value="${date}">`}</div>
       <div><label>开始时间 · 上 60 分钟</label><select class="in" id="f-start">${times.map(x=>`<option ${x===start?'selected':''}>${x}</option>`).join('')}</select></div></div>
     <label>地点</label><div class="chips">${places.map(p=>`<button class="${p===form.place?'on':''}" onclick="chip('place','${esc(p)}',this)">${esc(p)}</button>`).join('')}</div>
-    ${s?'':`<label>重复</label><div class="chips">${[[0,'只排这一节'],[4,'每周 · 共 4 节'],[8,'每周 · 共 8 节'],[12,'每周 · 共 12 节']].map(([n,t])=>`<button class="${n===0?'on':''}" onclick="chip('repeat',${n},this)">${t}</button>`).join('')}</div>`}
     <button class="btn pri" onclick="saveSession()">${s?'保存':'确定排课'}</button>`);
 }
 function clash(date,start,skip){
@@ -138,15 +137,14 @@ function saveSession(){
   if(!sid)return toast('请选择学员');
   if(!date)return toast('请选择日期');
   const base={sid,start,dur:DUR,place:form.place};
-  const n=form.id?1:(form.repeat||1),dates=[...Array(n)].map((_,i)=>addDays(date,7*i));
-  const hits=dates.map(d=>clash(d,start,form.id)).filter(Boolean);
-  if(hits.length){const c=hits[0];
-    if(!confirm(`${n>1?`有 ${hits.length} 节`:'这节课'}和已排的课时间重叠（${md(c.date)} ${c.start} ${stu(c.sid)?.name||''}）。仍然保存？`))return}
+  const c=clash(date,start,form.id);
+  if(c){
+    if(!confirm(`这节课和已排的课时间重叠（${md(c.date)} ${c.start} ${stu(c.sid)?.name||''}）。仍然保存？`))return}
   if(form.id)Object.assign(db.sessions.find(x=>x.id===form.id),base,{date});
-  else dates.forEach(d=>db.sessions.push({id:uid(),...base,date:d,status:'planned'}));
+  else db.sessions.push({id:uid(),...base,date,status:'planned'});
   ui.date=date;ui.tab='cal';closeSheet();refresh();
   const left=remain(sid)-booked(sid);
-  toast(left<0?`已排课 · 课时不够，还差 ${-left} 节`:(n>1?`已排 ${n} 节`:'已排课'));
+  toast(left<0?`已排课 · 课时不够，还差 ${-left} 节`:'已排课');
 }
 
 /* ---------- 课程详情 ---------- */
