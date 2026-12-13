@@ -134,7 +134,11 @@ label{display:block;font-size:12px;font-weight:700;color:var(--sub);margin:12px 
 
 /* 第二版 */
 .week div.d{cursor:default}
-.wk .col.today{background:#FFF7F3}
+.wk .col.today{background:#FDEBE4}
+.week .d.today{background:var(--accent)}
+.week .d.today b,.week .d.today small,.week .d.today i{color:#fff}
+.wk .nowl{position:absolute;left:0;right:0;border-top:2px solid var(--accent);z-index:3;pointer-events:none}
+.wk .nowl:before{content:"";position:absolute;left:-3px;top:-4px;width:6px;height:6px;border-radius:3px;background:var(--accent)}
 .wk .blk{padding:4px 1px 4px 3px;font-size:11px;line-height:1.25}
 .wk .blk b{letter-spacing:-.3px}
 .wk .blk span{font-size:10px}
@@ -143,6 +147,7 @@ label{display:block;font-size:12px;font-weight:700;color:var(--sub);margin:12px 
 .pnav{display:flex;align-items:center;justify-content:space-between;background:var(--card);border-radius:var(--r);padding:8px;margin-bottom:10px;text-align:center}
 .pnav button{width:40px;height:40px;border-radius:20px;background:#F0EEE8;font-size:18px}
 .pnav b{display:block;font-size:17px} .pnav small{font-size:12px;color:var(--sub)} .pnav a{color:var(--accent);font-weight:600}
+.chg{color:var(--accent);font-size:13px;font-weight:600}
 </style>
 </head>
 <body>
@@ -159,6 +164,6 @@ label{display:block;font-size:12px;font-weight:700;color:var(--sub);margin:12px 
   <div id="sheet"></div>
   <div id="toast"></div>
 </div>
-<script src="app.js?v=2"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>

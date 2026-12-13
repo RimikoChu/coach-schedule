@@ -36,7 +36,19 @@ const remain=id=>bought(id)-used(id);
 const booked=id=>db.sessions.filter(s=>s.sid===id&&s.status==='planned').length;
 const dayList=d=>db.sessions.filter(s=>s.date===d).sort((a,b)=>a.start.localeCompare(b.start));
 const endOf=s=>fromMin(toMin(s.start)+Number(s.dur||DUR));
-const fee=s=>Number(s.price??stu(s.sid)?.price??0);
+// 课时按批次记单价，先买的先用；每节课的课费取它所用那一批的单价
+const batches=id=>db.purchases.filter(p=>p.sid===id&&Number(p.lessons)>0);
+const bPrice=b=>Number(b.price??stu(b.sid)?.price??0);
+function priceAt(id,n){let c=0,last=Number(stu(id)?.price||0);
+  for(const b of batches(id)){last=bPrice(b);c+=Number(b.lessons);if(n<=c)return last}return last}
+function curBatch(id){let c=0;const n=used(id)+1,bs=batches(id);for(const b of bs){c+=Number(b.lessons);if(n<=c)return{b,left:c-used(id),next:bs[bs.indexOf(b)+1]}}return{b:bs[bs.length-1],left:0}}
+const curPrice=id=>priceAt(id,used(id)+1);
+function fee(s){
+  if(s.price!=null)return Number(s.price);
+  if(s.status!=='planned')return 0;
+  const q=db.sessions.filter(x=>x.sid===s.sid&&x.status==='planned').sort((a,b)=>(a.date+a.start).localeCompare(b.date+b.start));
+  return priceAt(s.sid,used(s.sid)+q.indexOf(s)+1);
+}
 
 function toast(t){const e=$('toast');e.textContent=t;e.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('on'),2200)}
 function go(t){ui.tab=t;render()}
@@ -56,13 +68,14 @@ function renderCal(){
   $('head').innerHTML=`<div><h1>${span(ws,days[6])}</h1><div class="sub">${pd(ws).getFullYear()}年 · ${all.length?`这一周共 ${all.length} 节`:'点格子排课'}</div></div>
     ${ws!==weekStart(t)?`<button class="link" onclick="ui.date='${t}';render()">回到本周</button>`:''}`;
   let h=`<div class="week"><button class="arr" onclick="shiftWeek(-1)" aria-label="上一周">‹</button>`+
-    days.map((x,i)=>{const n=live(x).length;return `<div class="d ${x===t?'today':''}"><small>${WD[i]}</small><b>${pd(x).getDate()}</b><i>${n?n+'节':''}</i></div>`}).join('')+
+    days.map((x,i)=>{const n=live(x).length;return `<div class="d ${x===t?'today':''}"><small>${x===t?'今天':WD[i]}</small><b>${pd(x).getDate()}</b><i>${n?n+'节':''}</i></div>`}).join('')+
     `<button class="arr" onclick="shiftWeek(1)" aria-label="下一周">›</button></div>`;
   h+=`<div class="wk"><div class="gut" style="height:${(H1-H0)*HH}px">`;
   for(let i=H0+1;i<H1;i++)h+=`<span style="top:${(i-H0)*HH}px">${i}</span>`;
   h+='</div>';
   days.forEach(x=>{h+=`<div class="col ${x===t?'today':''}" onclick="cellTap(event,'${x}')">`;
     for(let i=H0+1;i<H1;i++)h+=`<div class="ln" style="top:${(i-H0)*HH}px"></div>`;
+    if(x===t){const n=new Date(),m=n.getHours()*60+n.getMinutes();if(m>=H0*60&&m<H1*60)h+=`<div class="nowl" style="top:${(m/60-H0)*HH}px"></div>`}
     h+=blocks(x)+'</div>'});
   h+='<div class="col"></div></div>';
   $('main').innerHTML=h;
@@ -143,7 +156,7 @@ function openSession(id){
   let h=shHead(esc(st?.name||'已删除学员'))+`<div class="info">
     <div class="row"><div class="g">时间<small>${md(s.date)} 周${WD[wdi(s.date)]}</small></div><div class="v">${s.start}–${endOf(s)}</div></div>
     ${s.place?`<div class="row"><div class="g">地点</div><div>${esc(s.place)}</div></div>`:''}
-    <div class="row"><div class="g">课费</div><div class="v">${yuan(fee(s))}</div></div>
+    ${s.status==='cancel'?'':`<div class="row" onclick="editFee('${id}')"><div class="g">课费</div><div class="v">${yuan(fee(s))}</div><span class="chg">修改</span></div>`}
     <div class="row"><div class="g">状态</div><span class="pill ${ST[s.status][1]}">${ST[s.status][0]}</span></div>
     ${st?`<div class="row"><div class="g">剩余课时</div><div class="v">${remain(st.id)} 节</div></div>`:''}</div>`;
   if(s.status==='planned')h+=`<button class="btn pri" onclick="mark('${id}','done')">完成上课 · 扣 1 节</button>
@@ -154,10 +167,16 @@ function openSession(id){
   sheet(h);
 }
 function mark(id,status){
-  const s=db.sessions.find(x=>x.id===id);s.status=status;
-  if(isUsed(s))s.price=Number(stu(s.sid)?.price||0);else delete s.price;   // 上课时按当时单价记课费
+  const s=db.sessions.find(x=>x.id===id),use=status==='done'||status==='noshow';
+  if(!s.fixed){if(use)s.price=priceAt(s.sid,used(s.sid)+1);else delete s.price}   // 上课时记下这一节的课费
+  s.status=status;
   closeSheet();refresh();
   toast(isUsed(s)?`已扣 1 节，还剩 ${remain(s.sid)} 节`:status==='cancel'?'已记为请假，不扣课时':'已改回待上课');
+}
+function editFee(id){
+  const s=db.sessions.find(x=>x.id===id),v=prompt('这一节的课费（元）',fee(s));if(v===null)return;
+  const n=Number(v);if(v.trim()===''||!(n>=0))return toast('请填写数字');
+  s.price=n;s.fixed=true;refresh();openSession(id);toast('已改这一节的课费');
 }
 function delSession(id){if(!confirm('删除这节课？'))return;db.sessions=db.sessions.filter(x=>x.id!==id);closeSheet();refresh();toast('已删除')}
 
@@ -170,21 +189,22 @@ function renderStu(){
   if(!db.students.length){$('main').innerHTML=`<div class="empty"><h3>还没有学员</h3><p>添加学员，填上剩余课数和课单价，就可以开始排课。</p><button class="btn pri" onclick="openStudentForm()">添加学员</button><button class="btn" onclick="loadDemo()">载入示例数据看看</button></div>`;return}
   const item=s=>{const nx=db.sessions.filter(x=>x.sid===s.id&&x.status==='planned'&&x.date>=today()).sort((a,b)=>(a.date+a.start).localeCompare(b.date+b.start))[0];
     return `<div class="card"><button class="stu" onclick="openStudent('${s.id}')"><div class="ava" style="--c:${s.color}">${esc(s.name.slice(0,1))}</div>
-    <div><div class="nm">${esc(s.name)} ${badge(s.id)}</div><div class="mt">${yuan(s.price)}/节 · ${nx?`下节课 ${md(nx.date)} ${nx.start}`:'还没排下一节'}</div></div>
+    <div><div class="nm">${esc(s.name)} ${badge(s.id)}</div><div class="mt">${yuan(curPrice(s.id))}/节 · ${nx?`下节课 ${md(nx.date)} ${nx.start}`:'还没排下一节'}</div></div>
     <div class="rt"><b>${remain(s.id)}</b><small>节</small></div></button></div>`};
   $('main').innerHTML=list.map(item).join('')+(arch.length?`<div class="sec">已停练</div>`+arch.map(item).join(''):'');
 }
 const PK={init:'录入时剩余',adj:'调整',add:'加课'};
 function openStudent(id){
-  const s=stu(id);
+  const s=stu(id),cb=curBatch(id);
+  const nextNote=cb.next&&bPrice(cb.next)!==bPrice(cb.b)?`<div class="daysum"><span>这个单价还剩 ${cb.left} 节，之后是 ${yuan(bPrice(cb.next))}/节</span></div>`:'';
   const hist=[...db.purchases.filter(p=>p.sid===id).map(p=>({d:p.date,t:'',k:'buy',p})),...db.sessions.filter(x=>x.sid===id).map(x=>({d:x.date,t:x.start,k:'ses',x}))]
     .sort((a,b)=>(b.d+b.t).localeCompare(a.d+a.t));
   sheet(shHead(esc(s.name))+`
-    <div class="kpis"><div class="kpi"><small>剩余课时</small><b>${remain(id)}<em>节</em></b></div><div class="kpi"><small>课单价</small><b>${yuan(s.price)}</b></div></div>
+    <div class="kpis"><div class="kpi"><small>剩余课时</small><b>${remain(id)}<em>节</em></b></div><div class="kpi"><small>现在的课单价</small><b>${yuan(curPrice(id))}</b></div></div>${nextNote}
     <div class="btns"><button class="btn pri" style="margin-top:0" onclick="openSessionForm({sid:'${id}',date:today()})">排课</button><button class="btn dark" style="margin-top:0" onclick="openPurchase('${id}')">加课时</button></div>
     <div class="sec">记录</div>
     <div class="info">${hist.length?hist.slice(0,80).map(h=>h.k==='buy'
-      ?`<div class="row"><div class="g">${PK[h.p.kind]||'加课'} ${h.p.kind==='adj'&&h.p.lessons>0?'+':''}${h.p.lessons} 节<small>${md(h.d)}</small></div></div>`
+      ?`<div class="row"><div class="g">${PK[h.p.kind]||'加课'} ${h.p.kind==='adj'&&h.p.lessons>0?'+':''}${h.p.lessons} 节<small>${md(h.d)}</small></div>${h.p.lessons>0?`<div class="v">${yuan(bPrice(h.p))}/节</div>`:''}</div>`
       :`<div class="row" onclick="openSession('${h.x.id}')"><div class="g">${md(h.d)} 周${WD[wdi(h.d)]} ${h.t}<small>${esc(h.x.place||'')}</small></div><span class="pill ${ST[h.x.status][1]}">${ST[h.x.status][0]}</span></div>`).join(''):'<div class="row" style="color:var(--sub)">还没有记录</div>'}</div>
     <div class="btns"><button class="btn txt" onclick="openStudentForm('${id}')">编辑资料</button><button class="btn txt" onclick="toggleArch('${id}')">${s.archived?'恢复为在练':'设为停练'}</button></div>`);
 }
@@ -193,7 +213,7 @@ function openStudentForm(id){
   sheet(shHead(s?'编辑资料':'添加学员')+`
     <label>姓名</label><input class="in" id="s-name" value="${esc(s?.name||'')}" placeholder="学员姓名或称呼">
     <div class="two"><div><label>还剩课数（节）</label><input class="in" id="s-les" type="number" inputmode="numeric" value="${s?remain(id):''}" placeholder="例如 20"></div>
-      <div><label>课单价（元 / 节）</label><input class="in" id="s-price" type="number" inputmode="decimal" value="${s?(s.price??''):''}" placeholder="例如 300"></div></div>
+      <div><label>课单价（元 / 节）</label><input class="in" id="s-price" type="number" inputmode="decimal" value="${s?curPrice(id):''}" placeholder="例如 208"></div></div>
     <button class="btn pri" onclick="saveStudent()">保存</button>
     ${s?`<button class="btn txt red" onclick="delStudent('${id}')">删除学员</button>`:''}`);
 }
@@ -201,10 +221,12 @@ function saveStudent(){
   const name=$('s-name').value.trim();if(!name)return toast('请填写姓名');
   const n=Math.round(Number($('s-les').value)||0),price=Number($('s-price').value)||0;
   let id=form.id;
-  if(id){const diff=n-remain(id);Object.assign(stu(id),{name,price});
-    if(diff)db.purchases.push({id:uid(),sid:id,date:today(),lessons:diff,kind:'adj'})}
+  if(id){const diff=n-remain(id),cb=curBatch(id),st=stu(id);st.name=name;
+    if(cb.b)cb.b.price=price;                       // 改的是正在用的这一批的单价
+    if(!cb.b||!cb.next)st.price=price;
+    if(diff)db.purchases.push({id:uid(),sid:id,date:today(),lessons:diff,price,kind:'adj'})}
   else{id=uid();db.students.push({id,name,price,color:COLORS[db.students.length%COLORS.length]});
-    if(n)db.purchases.push({id:uid(),sid:id,date:today(),lessons:n,kind:'init'})}
+    if(n)db.purchases.push({id:uid(),sid:id,date:today(),lessons:n,price,kind:'init'})}
   save();render();openStudent(id);toast('已保存');
 }
 function delStudent(id){
@@ -215,13 +237,15 @@ function delStudent(id){
 function toggleArch(id){const s=stu(id);s.archived=!s.archived;save();render();openStudent(id)}
 function openPurchase(id){
   form={sid:id};const s=stu(id);
-  sheet(shHead('加课时')+`<p style="margin:0 4px;color:var(--sub)">${esc(s.name)} · 现在剩 ${remain(id)} 节 · ${yuan(s.price)}/节</p>
-    <label>加几节</label><input class="in" id="p-les" type="number" inputmode="numeric" placeholder="例如 20">
+  sheet(shHead('加课时')+`<p style="margin:0 4px;color:var(--sub)">${esc(s.name)} · 现在剩 ${remain(id)} 节，先上完再用新加的</p>
+    <div class="two"><div><label>加几节</label><input class="in" id="p-les" type="number" inputmode="numeric" placeholder="例如 12"></div>
+      <div><label>这批的课单价（元 / 节）</label><input class="in" id="p-price" type="number" inputmode="decimal" value="${s.price??''}"></div></div>
     <button class="btn pri" onclick="savePurchase()">保存</button>`);
 }
 function savePurchase(){
   const n=Math.round(Number($('p-les').value));if(!(n>0))return toast('请填写节数');
-  db.purchases.push({id:uid(),sid:form.sid,date:today(),lessons:n,kind:'add'});
+  const price=Number($('p-price').value)||0;stu(form.sid).price=price;
+  db.purchases.push({id:uid(),sid:form.sid,date:today(),lessons:n,price,kind:'add'});
   save();render();openStudent(form.sid);toast(`已加 ${n} 节`);
 }
 
@@ -292,7 +316,8 @@ function clearAll(){if(!confirm('清空全部学员和课程记录？此操作�
 function loadDemo(){
   const t=today(),ws=weekStart(t),names=[['陈静',24,300],['王磊',12,350],['林小雨',10,350],['赵航',30,280],['周敏',8,400]];
   db={students:[],sessions:[],purchases:[]};
-  names.forEach(([name,n,price],i)=>{const id='d'+i;db.students.push({id,name,price,color:COLORS[i]});db.purchases.push({id:uid(),sid:id,date:addDays(t,-20),lessons:n,kind:'init'})});
+  names.forEach(([name,n,price],i)=>{const id='d'+i;db.students.push({id,name,price,color:COLORS[i]});db.purchases.push({id:uid(),sid:id,date:addDays(t,-20),lessons:n,price,kind:'init'})});
+  db.purchases.push({id:uid(),sid:'d4',date:addDays(t,-2),lessons:12,price:420,kind:'add'});db.students[4].price=420;
   const plan=[[0,0,'07:00'],[3,0,'19:00'],[1,1,'12:30'],[4,1,'18:30'],[0,2,'07:00'],[2,2,'10:00'],[3,2,'20:00'],[1,3,'12:30'],[0,4,'07:00'],[4,4,'18:30'],[3,5,'10:00'],[2,5,'15:00'],[1,6,'16:00']];
   for(let w=-2;w<=1;w++)plan.forEach(([si,di,start])=>{const date=addDays(ws,di+w*7),past=date<t,status=past?(w===-1&&di===3?'cancel':'done'):'planned';
     const s={id:uid(),sid:'d'+si,date,start,dur:DUR,place:PLACES[si===2?1:0],status};if(status==='done')s.price=names[si][2];db.sessions.push(s)});
